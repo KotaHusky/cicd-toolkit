@@ -33,13 +33,21 @@ runs:
     # cannot read caches saved on other branches), warm npm's download cache from
     # the closest earlier lockfile so npm ci installs offline instead of
     # downloading every package again.
+    # npm never prunes its cache, so restoring from older lockfiles makes it
+    # grow with every dependency change. A monthly key prefix resets it.
+    - name: Cache month
+      id: npm-month
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
     - name: Restore npm download cache
       if: steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache@v6
       with:
         path: ~/.npm
-        key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-        restore-keys: npm-${{ runner.os }}-
+        key: npm-${{ runner.os }}-${{ steps.npm-month.outputs.month }}-${{ hashFiles('package-lock.json') }}
+        restore-keys: npm-${{ runner.os }}-${{ steps.npm-month.outputs.month }}-
 
     - name: Install dependencies
       if: steps.cache.outputs.cache-hit != 'true'
