@@ -18,6 +18,9 @@ runs:
       uses: actions/setup-node@v6
       with:
         node-version: ${{ inputs.node-version }}
+        # setup-node's own npm cache only matches the exact lockfile; the
+        # download cache below falls back to the closest earlier one.
+        package-manager-cache: false
 
     - name: Restore node_modules cache
       id: cache
@@ -26,10 +29,22 @@ runs:
         path: node_modules
         key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
 
+    # On a node_modules miss (a new lockfile, or the first run on a branch, which
+    # cannot read caches saved on other branches), warm npm's download cache from
+    # the closest earlier lockfile so npm ci installs offline instead of
+    # downloading every package again.
+    - name: Restore npm download cache
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache@v6
+      with:
+        path: ~/.npm
+        key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+        restore-keys: npm-${{ runner.os }}-
+
     - name: Install dependencies
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
-      run: npm ci
+      run: npm ci --prefer-offline --no-audit --no-fund
 
     - name: Save node_modules cache
       if: steps.cache.outputs.cache-hit != 'true'
