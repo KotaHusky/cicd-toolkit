@@ -56,12 +56,12 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
 
-      # Restore and save (post step): commitlint runs only on pull requests,
-      # so a repo that doesn't also run build-verify or turbo-setup still
-      # gets a warm ~/.npm on the next run of the same PR.
-      - name: Cache npm downloads
+      # Restore only, from the default branch's entries. commitlint runs only
+      # on pull requests, and per-PR ~/.npm saves would evict main's caches
+      # (same policy as build-verify and turbo-setup).
+      - name: Restore npm download cache
         if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: ~/.npm
           key: npm-${{ runner.os }}-${{ steps.npm-month.outputs.month }}-${{ hashFiles('package-lock.json') }}
