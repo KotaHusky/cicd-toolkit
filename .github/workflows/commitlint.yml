@@ -40,6 +40,8 @@ jobs:
 
       # Same node_modules cache build-verify's install job saves: when this
       # lockfile's node_modules is already cached, this job skips npm ci.
+      # Only helps when build-verify or turbo-setup runs in the same repo
+      # with the same node-version.
       - name: Restore node_modules
         id: cache
         uses: actions/cache/restore@v6
@@ -54,9 +56,12 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
 
-      - name: Restore npm download cache
+      # Restore and save (post step): commitlint runs only on pull requests,
+      # so a repo that doesn't also run build-verify or turbo-setup still
+      # gets a warm ~/.npm on the next run of the same PR.
+      - name: Cache npm downloads
         if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v6
+        uses: actions/cache@v6
         with:
           path: ~/.npm
           key: npm-${{ runner.os }}-${{ steps.npm-month.outputs.month }}-${{ hashFiles('package-lock.json') }}
