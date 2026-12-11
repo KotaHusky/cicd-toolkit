@@ -87,7 +87,12 @@ jobs:
         id: cache
         uses: actions/cache/restore@v6
         with:
-          path: node_modules
+          # Root plus workspace-nested installs: npm nests a package (and its peers) under a
+          # workspace when its version conflicts with the hoisted one.
+          path: |
+            node_modules
+            apps/*/node_modules
+            packages/*/node_modules
           key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
 
       - name: Install dependencies
@@ -100,7 +105,12 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: node_modules
+          # Root plus workspace-nested installs: npm nests a package (and its peers) under a
+          # workspace when its version conflicts with the hoisted one.
+          path: |
+            node_modules
+            apps/*/node_modules
+            packages/*/node_modules
           key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
 
   build:
@@ -121,7 +131,12 @@ jobs:
       - name: Restore node_modules
         uses: actions/cache/restore@v6
         with:
-          path: node_modules
+          # Root plus workspace-nested installs: npm nests a package (and its peers) under a
+          # workspace when its version conflicts with the hoisted one.
+          path: |
+            node_modules
+            apps/*/node_modules
+            packages/*/node_modules
           key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
 
       - name: Turbo remote cache
@@ -148,7 +163,12 @@ jobs:
       - name: Restore node_modules
         uses: actions/cache/restore@v6
         with:
-          path: node_modules
+          # Root plus workspace-nested installs: npm nests a package (and its peers) under a
+          # workspace when its version conflicts with the hoisted one.
+          path: |
+            node_modules
+            apps/*/node_modules
+            packages/*/node_modules
           key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
 
       - name: Turbo remote cache
@@ -175,7 +195,12 @@ jobs:
       - name: Restore node_modules
         uses: actions/cache/restore@v6
         with:
-          path: node_modules
+          # Root plus workspace-nested installs: npm nests a package (and its peers) under a
+          # workspace when its version conflicts with the hoisted one.
+          path: |
+            node_modules
+            apps/*/node_modules
+            packages/*/node_modules
           key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
 
       - name: Turbo remote cache
