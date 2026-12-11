@@ -101,6 +101,7 @@ jobs:
 | `run-build` | boolean | `true` | Run the build step |
 | `run-tests` | boolean | `true` | Run the test step |
 | `run-lint` | boolean | `true` | Run the lint step |
+| `node-modules-paths` | string | `node_modules` + `{apps,packages,libs,services,tools}/*/node_modules` | Newline-separated paths cached between install and build/test/lint. Extend it if workspaces live elsewhere or nest deeper (e.g. `packages/*/*`) |
 | `package-manager` | string | `npm` | Package manager (`npm` or `pnpm`) |
 | `claude-review` | boolean | `true` | Advisory Claude AI review on PRs; activates only when an Anthropic secret is passed |
 | `claude-review-prompt` | string | `''` | Extra project-specific review instructions |
