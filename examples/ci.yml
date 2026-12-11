@@ -36,6 +36,10 @@ jobs:
       # run-build: false   # skip build step
       # run-tests: false   # skip test step
       # run-lint: false    # skip lint step
+      # node-modules-paths: |   # extend if workspaces live outside the defaults
+      #   node_modules
+      #   packages/*/node_modules
+      #   website/node_modules
 
   docker:
     needs: verify
