@@ -23,6 +23,21 @@ on:
         required: false
         type: boolean
         default: true
+      node-modules-paths:
+        description: >-
+          Newline-separated paths cached between the install job and the build/test/lint
+          jobs. npm nests a package (and its peers) under a workspace when its version
+          conflicts with the hoisted one, so workspace-level node_modules must be cached
+          too. Extend this if your workspaces live outside these directories.
+        required: false
+        type: string
+        default: |
+          node_modules
+          apps/*/node_modules
+          packages/*/node_modules
+          libs/*/node_modules
+          services/*/node_modules
+          tools/*/node_modules
       package-manager:
         description: 'Package manager (npm or pnpm)'
         required: false
@@ -87,7 +102,7 @@ jobs:
         id: cache
         uses: actions/cache/restore@v6
         with:
-          path: node_modules
+          path: ${{ inputs.node-modules-paths }}
           key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
 
       - name: Install dependencies
@@ -100,7 +115,7 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: node_modules
+          path: ${{ inputs.node-modules-paths }}
           key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
 
   build:
@@ -121,7 +136,8 @@ jobs:
       - name: Restore node_modules
         uses: actions/cache/restore@v6
         with:
-          path: node_modules
+          path: ${{ inputs.node-modules-paths }}
+          fail-on-cache-miss: true
           key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
 
       - name: Turbo remote cache
@@ -148,7 +164,8 @@ jobs:
       - name: Restore node_modules
         uses: actions/cache/restore@v6
         with:
-          path: node_modules
+          path: ${{ inputs.node-modules-paths }}
+          fail-on-cache-miss: true
           key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
 
       - name: Turbo remote cache
@@ -175,7 +192,8 @@ jobs:
       - name: Restore node_modules
         uses: actions/cache/restore@v6
         with:
-          path: node_modules
+          path: ${{ inputs.node-modules-paths }}
+          fail-on-cache-miss: true
           key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
 
       - name: Turbo remote cache
