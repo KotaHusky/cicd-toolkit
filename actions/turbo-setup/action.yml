@@ -10,6 +10,20 @@ inputs:
     description: 'Turbo filter for packages to build before main task (e.g. @my-org/shared)'
     required: false
     default: ''
+  node-modules-paths:
+    description: >-
+      Newline-separated paths to cache. npm nests a package (and its peers) under a workspace
+      when its version conflicts with the hoisted one, so workspace-level node_modules must be
+      cached too, or a cache hit restores an install that is missing them. Same default as
+      build-verify.yml.
+    required: false
+    default: |
+      node_modules
+      apps/*/node_modules
+      packages/*/node_modules
+      libs/*/node_modules
+      services/*/node_modules
+      tools/*/node_modules
 
 runs:
   using: composite
@@ -23,7 +37,7 @@ runs:
       id: cache
       uses: actions/cache/restore@v6
       with:
-        path: node_modules
+        path: ${{ inputs.node-modules-paths }}
         key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
 
     - name: Install dependencies
@@ -35,7 +49,7 @@ runs:
       if: steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
-        path: node_modules
+        path: ${{ inputs.node-modules-paths }}
         key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
 
     - name: Turbo remote cache
