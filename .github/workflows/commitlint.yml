@@ -36,10 +36,40 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: ${{ inputs.node-version }}
-          cache: npm
+          package-manager-cache: false
+
+      # Same node_modules cache build-verify's install job saves: when this
+      # lockfile's node_modules is already cached, this job skips npm ci.
+      # Only helps when build-verify or turbo-setup runs in the same repo
+      # with the same node-version.
+      - name: Restore node_modules
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
+
+      # npm never prunes its cache, so restoring from older lockfiles makes it
+      # grow with every dependency change. A monthly key prefix resets it.
+      - name: Cache month
+        id: npm-month
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      # Restore only, from the default branch's entries. commitlint runs only
+      # on pull requests, and per-PR ~/.npm saves would evict main's caches
+      # (same policy as build-verify and turbo-setup).
+      - name: Restore npm download cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ steps.npm-month.outputs.month }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-${{ steps.npm-month.outputs.month }}-
 
       - name: Install dependencies
-        run: npm ci
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: npm ci --prefer-offline --no-audit --no-fund
         env:
           NODE_AUTH_TOKEN: ${{ secrets.node-auth-token }}
 

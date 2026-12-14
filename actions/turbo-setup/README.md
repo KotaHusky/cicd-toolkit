@@ -4,10 +4,10 @@ Composite action that installs Node.js, restores/saves `node_modules` from cache
 
 ## What it does
 
-1. `actions/setup-node@v4` with the requested version.
+1. `actions/setup-node@v6` with the requested version (its own npm cache off: it only matches the exact lockfile).
 2. Attempts to restore `node_modules` from the Actions cache (key: `node-modules-{os}-{version}-{package-lock.json hash}`).
-3. Runs `npm ci` on a cache miss, then saves the populated `node_modules`.
-4. Enables Turbo remote cache via `rharkor/caching-for-turbo@v2.2.1`.
+3. On a miss, restores npm's download cache (`~/.npm`) from the closest earlier lockfile in the same month (key: `npm-{os}-{YYYY-MM}-{package-lock.json hash}`, so a second `npm-*` cache family appears in the repo's cache list and resets monthly; it is restored on every branch but saved only on the default branch). Then it runs `npm ci --prefer-offline --no-audit --no-fund` and saves the populated `node_modules`.
+4. Enables Turbo remote cache via `rharkor/caching-for-turbo@v2.5.0`.
 5. If `pre-build-filter` is set, runs `npx turbo run build --filter=<filter>` to pre-build shared workspace packages before the main job.
 
 **Note:** The `node_modules` cache key is keyed on `package-lock.json`. This action is **npm-only** — it does not support pnpm.
