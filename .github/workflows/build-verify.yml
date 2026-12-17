@@ -25,8 +25,8 @@ on:
         default: true
       node-modules-paths:
         description: >-
-          Newline-separated paths cached between the install job and the build/test/lint
-          jobs. npm nests a package (and its peers) under a workspace when its version
+          Newline-separated node_modules paths cached across runs (and shared
+          between jobs with fan-out). npm nests a package (and its peers) under a workspace when its version
           conflicts with the hoisted one, so workspace-level node_modules must be cached
           too. Extend this if your workspaces live outside these directories.
         required: false
@@ -180,7 +180,11 @@ jobs:
       # shells out to `pnpm store path`, which needs the corepack shim.
       - name: Enable corepack (pnpm)
         if: steps.plan.outputs.tasks != '' && inputs.package-manager == 'pnpm'
-        run: corepack enable
+        # Node 25+ no longer bundles corepack; install it if the runner's
+        # preinstalled Node lacks it.
+        run: |
+          command -v corepack > /dev/null || npm i -g corepack
+          corepack enable
 
       - name: Set up Node.js
         if: steps.plan.outputs.tasks != ''
