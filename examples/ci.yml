@@ -12,7 +12,8 @@
 #   push    — deploy every merge to main; the image also gets version tags
 #             when that merge cut a version.
 #
-# Branch protection: make "CI OK" the only required check. It reports on
+# Branch protection: make "verify / CI OK" the only required check (the
+# prefix is the job id below; it changes if you rename the job). It reports on
 # every run, so affected-only runs and skipped tasks never leave a required
 # check stuck on "Expected".
 #

@@ -72,8 +72,10 @@ Composite actions (`turbo-setup`, `ecr-mirror`, `cfn-recover`) are referenced as
   add `examples/auto-version.yml`.
 - In `release` mode, configure Dependabot with `commit-message: prefix: fix(deps)`
   so security bumps cut a version and deploy.
-- **Branch protection:** require only the `CI OK` check from `build-verify.yml`.
-  Requiring per-task checks breaks when PRs run affected-only or tasks are skipped.
+- **Branch protection:** require only the `CI OK` check from `build-verify.yml`,
+  shown as `<caller job id> / CI OK` (e.g. `verify / CI OK`). Requiring per-task
+  checks breaks when PRs run affected-only or tasks are skipped. If the repo
+  still requires the old `<job id> / Build`/`Test`/`Lint` checks, replace them.
 - **turbo.json:** confirm Turbo is 2.1+ (for `--affected`), give tasks precise
   `inputs`/`outputs`, and add a `typecheck` task before enabling `run-typecheck`.
 

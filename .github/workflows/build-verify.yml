@@ -78,7 +78,8 @@ on:
       affected:
         description: >-
           On pull requests, run tasks only for workspaces changed against the
-          base branch (turbo --affected, Turbo 2.1+), plus their dependents.
+          base branch (turbo --affected), plus their dependents. Falls back to
+          running everything, with a notice, on Turbo older than 2.1.
           Pushes always run everything, which keeps the Turbo cache warm.
         required: false
         type: boolean
@@ -226,13 +227,22 @@ jobs:
           TURBO_ARGS: ${{ steps.plan.outputs.turbo-args }}
         run: |
           set -euo pipefail
+          # --affected needs Turbo 2.1+. On older Turbo, run everything with a
+          # notice instead of failing on an unknown flag.
+          if [ -n "$TURBO_ARGS" ]; then
+            VER=$(npx turbo --version 2>/dev/null | tail -n 1 || true)
+            if [ -z "$VER" ] || ! printf '%s\n%s\n' 2.1.0 "$VER" | sort -V -C; then
+              echo "::notice title=Turbo --affected::Turbo ${VER:-unknown} is older than 2.1, so all workspaces run. Upgrade Turbo to run only affected workspaces on PRs."
+              TURBO_ARGS=""
+            fi
+          fi
           # Word-splitting is intended: TASKS is a space-separated list.
           # shellcheck disable=SC2086
           npx turbo run $TASKS $TURBO_ARGS
 
   ci-ok:
-    # Single, always-reported gate. Make "CI OK" the only required branch
-    # check: it reports on every run (skipped tasks and affected-only runs
+    # Single, always-reported gate. Make "<caller job id> / CI OK" (e.g.
+    # "verify / CI OK") the only required branch check: it reports on every run (skipped tasks and affected-only runs
     # included), so required checks never sit on "Expected", and its name
     # survives changes to which tasks run or how they are split into jobs.
     name: CI OK
