@@ -34,8 +34,8 @@ jobs:
       # pre-build-filter: '@my-org/shared'   # Turbo filter for packages to build first
 
   # Tag a version from conventional commits. run-release: false hands back
-  # the tag in seconds; add a release.yml job beside deploy for the notes
-  # (see examples/ci.yml), or drop run-release to release before deploying.
+  # the tag in seconds so deploy starts right away; the release job below
+  # writes the notes in parallel.
   version:
     if: github.event_name == 'push'
     uses: KotaHusky/cicd-toolkit/.github/workflows/auto-version.yml@main
@@ -43,6 +43,17 @@ jobs:
       contents: write
     with:
       run-release: false
+
+  release:
+    needs: version
+    if: needs.version.outputs.tag != ''
+    uses: KotaHusky/cicd-toolkit/.github/workflows/release.yml@main
+    permissions:
+      contents: write
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
   # Merge gate: diff + deploy via OIDC.
   deploy:

@@ -94,6 +94,8 @@ jobs:
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
+  # Runs in parallel with release. If you set whats-new-path, use
+  # needs: [version, release] so the release (and its whats-new.json) exists.
   docker:
     needs: version
     if: vars.DEPLOY_MODE == 'push' || needs.version.outputs.tag != ''

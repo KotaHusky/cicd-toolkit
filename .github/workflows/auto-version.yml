@@ -37,8 +37,9 @@ on:
           Run release.yml (AI notes + what's-new) inside this workflow before
           returning. Set false to only tag: the tag output is then available
           within seconds, so a caller can start its deploy right away and call
-          release.yml itself as a parallel job. Keep true when a deploy bakes
-          in whats-new.json, which needs the release to exist first.
+          release.yml itself as a parallel job. The orphaned-tag self-heal is
+          off in that mode (the caller owns releasing). Keep true when a
+          deploy bakes in whats-new.json, which needs the release to exist.
         required: false
         type: boolean
         default: true
@@ -129,7 +130,12 @@ jobs:
           if gh api "repos/${REPO}/releases/latest" > /dev/null 2>&1; then
             HAS_RELEASES=true
           fi
+          # Also skipped when run-release is false: the caller releases in
+          # parallel, so a fresh tag legitimately has no Release yet, and
+          # treating it as orphaned would freeze versioning (and re-deploy
+          # the old tag) on every merge until that release lands.
           if [ -n "$LAST" ] && [ "$HAS_RELEASES" = "true" ] && [ "${{ inputs.draft }}" != "true" ] \
+             && [ "${{ inputs.run-release }}" = "true" ] \
              && ! gh api "repos/${REPO}/releases/tags/${LAST}" > /dev/null 2>&1; then
             if [ "$DRY_RUN" = "true" ]; then
               echo "bump=retry" >> "$GITHUB_OUTPUT"
