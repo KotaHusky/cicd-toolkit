@@ -3,7 +3,15 @@
 #
 # Flow:
 #   pull_request  -> cdk-synth   (dry run, no AWS credentials, catches template errors)
-#   push to main  -> cdk-deploy  (OIDC auth, cdk diff + deploy)
+#   push to main  -> version -> cdk-deploy  (OIDC auth, cdk diff + deploy)
+#
+# Deploy trigger is a per-repo choice, set with the DEPLOY_MODE repository
+# variable (Settings → Secrets and variables → Actions → Variables):
+#   release (default, also when unset) — deploy only when the merge cut a
+#             version. docs/chore/ci merges never touch prod.
+#   push    — deploy every merge to main.
+# Run auto-version from one workflow only: if the repo also uses
+# examples/ci.yml, move this deploy job into it beneath its version job.
 #
 # Prerequisite: bootstrap GitHub -> AWS OIDC once (see the README's
 # "OIDC Bootstrap" section) and store the role ARN as AWS_DEPLOY_ROLE_ARN.
@@ -25,9 +33,21 @@ jobs:
       cdk-context: 'env=dev projectName=my-app'
       # pre-build-filter: '@my-org/shared'   # Turbo filter for packages to build first
 
+  # Tag a version from conventional commits. run-release: false hands back
+  # the tag in seconds; add a release.yml job beside deploy for the notes
+  # (see examples/ci.yml), or drop run-release to release before deploying.
+  version:
+    if: github.event_name == 'push'
+    uses: KotaHusky/cicd-toolkit/.github/workflows/auto-version.yml@main
+    permissions:
+      contents: write
+    with:
+      run-release: false
+
   # Merge gate: diff + deploy via OIDC.
   deploy:
-    if: github.event_name == 'push'
+    needs: version
+    if: vars.DEPLOY_MODE == 'push' || needs.version.outputs.tag != ''
     uses: KotaHusky/cicd-toolkit/.github/workflows/cdk-deploy.yml@main
     permissions:
       id-token: write   # OIDC to AWS

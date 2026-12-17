@@ -27,7 +27,7 @@ Adapt the example rather than authoring a caller from scratch.
 
 | Consumer need | Workflow |
 |---|---|
-| PR build/test/lint for Node (Turborepo-aware) | `build-verify.yml` — also runs an advisory Claude review on PRs when the caller passes `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` (opt out with `claude-review: false`; caller job needs `pull-requests: write` for comments) |
+| PR build/test/lint for Node (Turborepo-aware) | `build-verify.yml` — one job, affected-only on PRs (Turbo 2.1+), and a `CI OK` gate job to make the **only** required branch check. Also runs an advisory Claude review on PRs (once per open/ready, never on drafts; add `ready_for_review` to the caller's `pull_request` types) when the caller passes `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` (opt out with `claude-review: false`; caller job needs `pull-requests: write` for comments) |
 | Enforce Conventional Commits on PRs | `commitlint.yml` |
 | Build + push Docker image to GHCR | `docker-ghcr.yml` (opt-in provenance attestations via `attest: true`) |
 | Deploy AWS CDK app (OIDC auth) | `cdk-deploy.yml` (synth-only check: `cdk-synth.yml`, which includes a report-only checkov policy scan by default) |
@@ -58,6 +58,24 @@ jobs:
 
 Composite actions (`turbo-setup`, `ecr-mirror`, `cfn-recover`) are referenced as
 `uses: KotaHusky/cicd-toolkit/actions/<action>@main` inside a consumer's own job steps.
+
+## Step 2b: Deploy trigger and required checks
+
+- **Ask which deploy trigger the repo wants**, then set the `DEPLOY_MODE`
+  repository variable (`gh variable set DEPLOY_MODE -b release -R <owner>/<repo>`;
+  variables aren't secrets, so this is fine to run in-session):
+  `release` (default) deploys only when a merge cuts a version; `push`
+  deploys every merge to main. Copy the deploy job's `if:` from the example.
+- **Run `auto-version.yml` from exactly one workflow.** When a deploy gates on
+  its tag, call it in the same workflow as the deploy with `run-release: false`
+  and run `release.yml` as a parallel job (see `examples/ci.yml`). Don't also
+  add `examples/auto-version.yml`.
+- In `release` mode, configure Dependabot with `commit-message: prefix: fix(deps)`
+  so security bumps cut a version and deploy.
+- **Branch protection:** require only the `CI OK` check from `build-verify.yml`.
+  Requiring per-task checks breaks when PRs run affected-only or tasks are skipped.
+- **turbo.json:** confirm Turbo is 2.1+ (for `--affected`), give tasks precise
+  `inputs`/`outputs`, and add a `typecheck` task before enabling `run-typecheck`.
 
 ## Step 3: Secrets — never let a secret enter the conversation
 

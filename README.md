@@ -25,7 +25,7 @@ to integrate all of it themselves.
 
 | Capability | Provided by | Notes |
 |---|---|---|
-| CI: build, test, lint (Turborepo-aware) | [`build-verify.yml`](#build-verification) | Node 24, npm/pnpm, shared cache |
+| CI: build, test, lint (Turborepo-aware) | [`build-verify.yml`](#build-verification) | Node 24, npm/pnpm, shared cache; PRs run only affected workspaces; one `CI OK` required check |
 | AI code review on every PR | embedded in [`build-verify.yml`](#build-verification), standalone [`claude-review.yml`](#claude-code-review) | Inline + sticky comments; opt-in [test-gap analysis](#build-verification); enforced finding disposition via the [Review Threads gate](#build-verification) |
 | Conventional-commit enforcement | [`commitlint.yml`](#commitlint) | The contract that powers automatic versioning |
 | Container images | [`docker-ghcr.yml`](#docker-build--push-to-ghcr) | BuildKit provenance; opt-in [attestations](#docker-build--push-to-ghcr) |
@@ -35,7 +35,7 @@ to integrate all of it themselves.
 | Deploy: containers (scale-to-zero) | Lambda Web Adapter + Function URL behind `EcsExpressEdgeStack` — see [br-event-platform](https://github.com/KotaHusky/br-event-platform) as the canonical example; provision infra with `cdk-deploy.yml` | No VPC/ECS/Fargate — those are denied by org policy |
 | Deploy: Azure Container Apps | [`aca-provision.yml` + `aca-deploy.yml`](#azure-container-apps) | Bicep + Azure OIDC |
 | DNS | [`cloudflare-dns.yml`](#cloudflare-dns) | Record upsert + cache purge |
-| Staged promotion, deployment tracking, rollback | [Environments, Promotion & Rollback](#environments-promotion--rollback) | GitHub Environments gates; DORA raw data; redeploy-a-tag rollback |
+| Staged promotion, deployment tracking, rollback | [Environments, Promotion & Rollback](#environments-promotion--rollback) | Per-repo deploy trigger (on version or every push); GitHub Environments gates; DORA raw data; redeploy-a-tag rollback |
 | Automatic releases | [`auto-version.yml`](#automatic-versioning) → [`release.yml`](#ai-powered-release) | Merge to main = release; AI notes; orphan self-heal |
 | End-user release notes in your app | [What's-New summaries](#end-user-whats-new-summaries) + `lib/whats-new` | Curated context, redaction judge, deny-list |
 | Red-CI triage | [`ci-doctor.yml`](#ci-doctor) | AI diagnosis issue, auto-closed on recovery |
@@ -87,6 +87,15 @@ to integrate all of it themselves.
 
 **`build-verify.yml`** — Install, build, test, and lint a Node.js project with Turborepo caching.
 
+Tuned for fast feedback (and for agents pushing many small commits):
+
+- **One job by default.** Install once, then a single `turbo run build test lint` that Turbo parallelizes and serves from cache. `fan-out: true` restores one parallel job per task for repos whose tasks each take minutes.
+- **Affected-only on PRs.** `turbo run --affected` (Turbo 2.1+) runs tasks only for workspaces changed against the base branch, plus their dependents. Pushes to `main` run everything, which keeps the shared Turbo cache warm for PRs.
+- **`CI OK` gate.** Make **`CI OK`** the only required branch check. It always reports (pass when tasks succeed or are skipped), so affected-only runs and opt-outs never leave a required check stuck on "Expected", and its name survives changes to how tasks are split.
+- **Review once, not per push.** The Claude review skips drafts and runs when a PR is opened, reopened or marked ready (add `ready_for_review` to your `pull_request` types, as in [`examples/ci.yml`](examples/ci.yml)). `claude-review-on-every-push: true` restores per-push reviews.
+
+For the best cache hits, give each task in your `turbo.json` precise `inputs` (e.g. `"lint": { "inputs": ["src/**", ".eslintrc*"] }`) and declare `outputs` for `build`.
+
 ```yaml
 jobs:
   verify:
@@ -101,11 +110,15 @@ jobs:
 | `run-build` | boolean | `true` | Run the build step |
 | `run-tests` | boolean | `true` | Run the test step |
 | `run-lint` | boolean | `true` | Run the lint step |
+| `run-typecheck` | boolean | `false` | Run the `typecheck` task (define it in `turbo.json` first; Turbo errors on undefined tasks) |
+| `affected` | boolean | `true` | On PRs, run tasks only for changed workspaces and their dependents (`turbo --affected`, Turbo 2.1+; checks out full history for the diff) |
+| `fan-out` | boolean | `false` | One parallel job per task instead of one job for all tasks |
 | `node-modules-paths` | string | `node_modules` + `{apps,packages,libs,services,tools}/*/node_modules` | Newline-separated paths cached between install and build/test/lint. Extend it if workspaces live elsewhere or nest deeper (e.g. `packages/*/*/node_modules`) |
-| `package-manager` | string | `npm` | Package manager (`npm` or `pnpm`) |
+| `package-manager` | string | `npm` | Package manager (`npm` or `pnpm`; pnpm installs with `--frozen-lockfile` via corepack) |
 | `claude-review` | boolean | `true` | Advisory Claude AI review on PRs; activates only when an Anthropic secret is passed |
 | `claude-review-prompt` | string | `''` | Extra project-specific review instructions |
-| `require-resolved-review-threads` | boolean | `true` | Status check that fails while the PR has unresolved review threads — findings must be fixed or resolved-with-a-reply before merge. Needs `pull-requests: read` on the caller (no-ops with a notice otherwise). Don't mark it a *required* branch check unless every PR runs it: skipped paths (bot PRs, `push` events, opt-out) leave a required check stuck on "Expected" |
+| `claude-review-on-every-push` | boolean | `false` | Re-run the review on every push to an open PR (default: once per open/reopen/ready-for-review, never on drafts) |
+| `require-resolved-review-threads` | boolean | `true` | Status check that fails while the PR has unresolved review threads — findings must be fixed or resolved-with-a-reply before merge. Needs `pull-requests: read` on the caller (no-ops with a notice otherwise). Don't mark it a *required* branch check unless every PR runs it: skipped paths (bot PRs, `push` events, opt-out) leave a required check stuck on "Expected". Require `CI OK` instead |
 | `review-test-gaps` | boolean | `false` | Also analyze test coverage of the changed lines — flags changed code paths whose tests were not updated |
 
 **Built-in Claude review:** when the caller passes `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` (directly or via `secrets: inherit`), pull requests get an advisory AI review (inline comments + sticky summary) with no extra workflow file. It never blocks CI: no credentials → skip with a notice; insufficient permissions → the review step is swallowed. For comments to post, grant the calling job `pull-requests: write` (see [Claude Code Review](#claude-code-review) for the standalone workflow and full permission block). Requires the [Claude GitHub App](https://github.com/apps/claude) on the repo. Set `claude-review: false` to opt out.
@@ -161,7 +174,7 @@ jobs:
 | `build-args` | string | | Build arguments (newline-separated) |
 | `push` | boolean | `true` | Push image to registry |
 | `platforms` | string | `linux/amd64` | Target platforms |
-| `version` | string | | Semantic version (e.g. `1.2.3`). Adds `v1.2.3`, `v1.2`, `v1` tags. |
+| `version` | string | | Semantic version (`1.2.3` or `v1.2.3`). Adds `v1.2.3`, `v1.2`, `v1` tags. |
 | `attest` | boolean | `false` | Publish a GitHub build-provenance attestation for the pushed image. Caller must grant `id-token: write` and `attestations: write` |
 
 | Output | Description |
@@ -378,6 +391,15 @@ All AWS deploy workflows (`cdk-deploy.yml`, `static-s3-deploy.yml`) accept two a
 | `environment` | string | `''` | [GitHub Environment](https://docs.github.com/en/actions/deployment/targeting-different-environments) for the deploy job — enables approval gates, wait timers, and environment-scoped secrets. Empty = no environment |
 | `track-deployment` | boolean | `false` | Record a GitHub Deployment + status per run (raw data for DORA metrics). Never fails the deploy; the caller must grant `deployments: write` or the steps notice-and-skip |
 
+**Deploy trigger (per repo):** the examples gate deploys on a `DEPLOY_MODE` repository variable (Settings → Secrets and variables → Actions → Variables), so each repo picks its trigger without editing YAML:
+
+| `DEPLOY_MODE` | Deploys when | Fits |
+|---|---|---|
+| `release` (default, also when unset) | the merge cut a version (`feat`/`fix`/`perf`/breaking commit); `docs`/`chore`/`ci` merges never deploy | production apps |
+| `push` | every merge to `main` | dev/staging, internal tools, fast-moving prototypes |
+
+The deploy job reads `auto-version.yml`'s `tag` output: `if: vars.DEPLOY_MODE == 'push' || needs.version.outputs.tag != ''` (see [`examples/ci.yml`](examples/ci.yml), [`examples/cdk-deploy.yml`](examples/cdk-deploy.yml), [`examples/static-site.yml`](examples/static-site.yml)). Call `auto-version.yml` with `run-release: false` so the tag comes back in seconds and the deploy doesn't wait on AI release notes; run `release.yml` as a parallel job. In `release` mode, give Dependabot a `fix(deps)` commit prefix so security bumps still ship, and keep a `workflow_dispatch` path (like [`examples/rollback.yml`](examples/rollback.yml)) for hotfixes.
+
 **Promotion pattern:** call the same reusable workflow twice with `environment: dev` (no protection) and `environment: prod` (required reviewers on the Environment) — GitHub pauses the prod job until approved.
 
 **Rollback:** redeploy the old ref — see [`examples/rollback.yml`](examples/rollback.yml) for a `workflow_dispatch` rollback that points `checkout-ref` at a previous release tag. Infrastructure stays put; only the deployed artifact changes.
@@ -446,6 +468,7 @@ Bump rules (matching semantic-release defaults): `feat!:`/`BREAKING CHANGE` → 
 | `initial-version` | string | `0.1.0` | First release when no semver tag exists yet (fires only once a releasable commit is present — a `chore:`-only history releases nothing) |
 | `dry-run` | boolean | `false` | Report the computed bump without tagging or releasing |
 | `floating-tags` | boolean | `false` | Advance floating `vN` / `vN.M` tags after the release (for repos consumed at a floating ref; leave off for apps) |
+| `run-release` | boolean | `true` | Run `release.yml` before returning. `false` only tags, so the `tag` output arrives in seconds for a deploy to gate on; the caller then calls `release.yml` itself in parallel (keep `true` if the deploy bakes in `whats-new.json`). See [deploy triggers](#environments-promotion--rollback) |
 | `model` / `draft` / `app-context` / `whats-new` / `auto-publish` | — | — | Forwarded to `release.yml` (see above) |
 
 | Output | Description |
