@@ -92,7 +92,7 @@ Tuned for fast feedback (and for agents pushing many small commits):
 - **One job by default.** Install once, then a single `turbo run build test lint` that Turbo parallelizes and serves from cache. `fan-out: true` restores one parallel job per task for repos whose tasks each take minutes.
 - **Affected-only on PRs.** `turbo run --affected` (Turbo 2.1+) runs tasks only for workspaces changed against the base branch, plus their dependents. Pushes to `main` run everything, which keeps the shared Turbo cache warm for PRs.
 - **`CI OK` gate.** Make the **`CI OK`** job the only required branch check. In branch protection it appears as `<caller job id> / CI OK`, e.g. `verify / CI OK` with [`examples/ci.yml`](examples/ci.yml). It always reports (pass when tasks succeed or are skipped), so affected-only runs and opt-outs never leave a required check stuck on "Expected", and its name survives changes to how tasks are split.
-- **Review once, not per push.** The Claude review skips drafts and runs when a PR is opened, reopened or marked ready (add `ready_for_review` to your `pull_request` types, as in [`examples/ci.yml`](examples/ci.yml)). `claude-review-on-every-push: true` restores per-push reviews.
+- **Review once, not per push.** The Claude review skips drafts and runs once per PR: on open, reopen or ready-for-review, or on the first push that finds no Claude review yet (so callers on the default `pull_request` types still get drafts reviewed). Adding `ready_for_review` to your types, as in [`examples/ci.yml`](examples/ci.yml), reviews a PR the moment it leaves draft. `claude-review-on-every-push: true` restores per-push reviews.
 
 > **Migrating from the four-job layout:** the old `<job id> / Install dependencies`, `/ Build`, `/ Test` and `/ Lint` checks no longer exist. If branch protection requires them, merges sit on "Expected". Replace them with `<job id> / CI OK` before (or right after) picking up this version.
 
@@ -119,7 +119,7 @@ jobs:
 | `package-manager` | string | `npm` | Package manager (`npm` or `pnpm`; pnpm installs with `--frozen-lockfile` via corepack) |
 | `claude-review` | boolean | `true` | Advisory Claude AI review on PRs; activates only when an Anthropic secret is passed |
 | `claude-review-prompt` | string | `''` | Extra project-specific review instructions |
-| `claude-review-on-every-push` | boolean | `false` | Re-run the review on every push to an open PR (default: once per open/reopen/ready-for-review, never on drafts) |
+| `claude-review-on-every-push` | boolean | `false` | Re-run the review on every push to an open PR (default: once per PR, never on drafts) |
 | `require-resolved-review-threads` | boolean | `true` | Status check that fails while the PR has unresolved review threads — findings must be fixed or resolved-with-a-reply before merge. Needs `pull-requests: read` on the caller (no-ops with a notice otherwise). Don't mark it a *required* branch check unless every PR runs it: skipped paths (bot PRs, `push` events, opt-out) leave a required check stuck on "Expected". Require `<job id> / CI OK` instead |
 | `review-test-gaps` | boolean | `false` | Also analyze test coverage of the changed lines — flags changed code paths whose tests were not updated |
 

@@ -96,9 +96,9 @@ on:
       claude-review-on-every-push:
         description: >-
           Re-run the Claude review on every push to an open PR. Off by
-          default: the review runs when a PR is opened, reopened or marked
-          ready for review, and never on drafts, so agents pushing many small
-          commits don't queue a fresh review each time.
+          default: the review runs once (on open, reopen, ready-for-review, or
+          the first push with no review yet) and never on drafts, so agents
+          pushing many small commits don't queue a fresh review each time.
         required: false
         type: boolean
         default: false
@@ -269,14 +269,15 @@ jobs:
     # notice, and continue-on-error on the review itself. If the caller's
     # token lacks pull-requests: write, the review degrades to a skip.
     name: Claude Review
-    # Skips drafts, and (unless claude-review-on-every-push) skips the
-    # 'synchronize' event, so it runs once per open/reopen/ready-for-review.
+    # Skips drafts. Unless claude-review-on-every-push, a 'synchronize' push
+    # is reviewed only when no Claude review exists on the PR yet: callers on
+    # the default pull_request types never get 'ready_for_review', so a PR
+    # opened as a draft is reviewed on its first push after leaving draft.
     if: >-
       ${{ inputs.claude-review &&
           github.event_name == 'pull_request' &&
           github.event.pull_request.user.type != 'Bot' &&
-          !github.event.pull_request.draft &&
-          (inputs.claude-review-on-every-push || github.event.action != 'synchronize') }}
+          !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -293,12 +294,34 @@ jobs:
             echo "::notice title=Claude review skipped::No ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN secret reached build-verify. Pass one via 'secrets:' (or 'secrets: inherit') to enable AI review, or set 'claude-review: false' to silence this notice. Note: PRs from forks never receive secrets, so this is expected there."
           fi
 
+      - name: Skip if already reviewed
+        id: once
+        if: >-
+          steps.gate.outputs.has-credentials == 'true' &&
+          github.event.action == 'synchronize' &&
+          !inputs.claude-review-on-every-push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # Any claude[bot] comment means the sticky review already exists.
+          # If the lookup fails (restricted token), review rather than skip.
+          if COUNT=$(gh api "repos/${REPO}/issues/${PR}/comments?per_page=100" \
+                --jq '[.[] | select(.user.login == "claude[bot]")] | length' 2>/dev/null) \
+             && [ "${COUNT:-0}" -gt 0 ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Claude already reviewed this PR; skipping on push. Set claude-review-on-every-push: true to re-review every push."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout code
-        if: steps.gate.outputs.has-credentials == 'true'
+        if: steps.gate.outputs.has-credentials == 'true' && steps.once.outputs.skip != 'true'
         uses: actions/checkout@v7
 
       - name: Run Claude Code review (advisory)
-        if: steps.gate.outputs.has-credentials == 'true'
+        if: steps.gate.outputs.has-credentials == 'true' && steps.once.outputs.skip != 'true'
         continue-on-error: true
         uses: anthropics/claude-code-action@v1
         with:
