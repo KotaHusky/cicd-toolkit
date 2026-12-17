@@ -311,11 +311,18 @@ jobs:
           github.event.action == 'synchronize' &&
           !inputs.claude-review-on-every-push
         env:
-          REVIEWED: ${{ contains(github.event.pull_request.labels.*.name, 'claude-reviewed') }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
           # The claude-reviewed label is added only after a review step that
           # succeeded, so a failed or interrupted review never counts. Remove
-          # the label to get a fresh review on the next push.
+          # the label to get a fresh review on the next push. Labels are read
+          # live, not from the event payload: a push queued behind a running
+          # review must see the label that review adds when it finishes. A
+          # failed read means another review, the safe direction.
+          REVIEWED=$(gh api "repos/${REPO}/issues/${PR}/labels" \
+            --jq 'any(.[]; .name == "claude-reviewed")' 2>/dev/null || echo false)
           if [ "$REVIEWED" = "true" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "PR has the claude-reviewed label; skipping on push. Remove the label (or set claude-review-on-every-push: true) to re-review."
