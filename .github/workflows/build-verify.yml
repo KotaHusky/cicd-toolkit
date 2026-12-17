@@ -113,9 +113,10 @@ on:
         description: 'Claude Pro/Max OAuth token for the Claude review. Optional — review is skipped without credentials.'
         required: false
 
-concurrency:
-  group: verify-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+# Concurrency is per job, not per workflow: a new push cancels superseded
+# verify runs, but a Claude review that has started always finishes. A
+# cancelled review would leave its "working" sticky comment behind, which
+# the review-once check would then mistake for a finished review.
 
 jobs:
   verify:
@@ -125,6 +126,9 @@ jobs:
     name: ${{ matrix.task == 'all' && 'Verify' || matrix.task }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    concurrency:
+      group: verify-${{ github.workflow }}-${{ github.ref }}-${{ matrix.task }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
@@ -280,6 +284,9 @@ jobs:
           !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    concurrency:
+      group: claude-review-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: false
     steps:
       - name: Check for Anthropic credentials
         id: gate
