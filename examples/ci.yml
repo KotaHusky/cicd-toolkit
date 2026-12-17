@@ -1,5 +1,24 @@
-# Example CI pipeline using cicd-toolkit reusable workflows.
+# Example CI + deploy pipeline using cicd-toolkit reusable workflows.
 # Copy this file to your repo at .github/workflows/ci.yml and adjust as needed.
+#
+# Pull requests: commitlint + verify (affected workspaces only) + Claude review.
+# Push to main:  verify (everything, warms the Turbo cache) → version → deploy.
+#
+# Deploy trigger is a per-repo choice, set with the DEPLOY_MODE repository
+# variable (Settings → Secrets and variables → Actions → Variables):
+#   release (default, also when unset) — deploy only when the merge cut a
+#             version (a feat/fix/perf/breaking commit). docs/chore/ci merges
+#             never deploy. Use fix(deps) for Dependabot so security bumps ship.
+#   push    — deploy every merge to main; the image also gets version tags
+#             when that merge cut a version.
+#
+# Branch protection: make "verify / CI OK" the only required check (the
+# prefix is the job id below; it changes if you rename the job). It reports on
+# every run, so affected-only runs and skipped tasks never leave a required
+# check stuck on "Expected".
+#
+# This file calls auto-version.yml itself; don't also add
+# examples/auto-version.yml, or two workflows will race to tag.
 
 name: CI
 
@@ -8,10 +27,14 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # ready_for_review: the Claude review skips drafts and runs once a PR is
+    # ready (not on every push; see claude-review-on-every-push).
+    types: [opened, synchronize, reopened, ready_for_review]
 
 jobs:
   # Lint commit messages on PRs (requires @commitlint/cli in package.json)
   commitlint:
+    if: github.event_name == 'pull_request'
     uses: KotaHusky/cicd-toolkit/.github/workflows/commitlint.yml@main
 
   verify:
@@ -30,7 +53,12 @@ jobs:
       # ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}  # pay-per-token alternative
     with:
       node-version: '24'
+      # affected: true        # PRs run only changed workspaces (needs Turbo 2.1+)
+      # run-typecheck: true   # needs a "typecheck" task in turbo.json
+      # fan-out: false        # true = one parallel job per task (big repos only)
+      # package-manager: pnpm
       # claude-review: false          # opt out of the AI review
+      # claude-review-on-every-push: true   # re-review on each push
       # claude-review-prompt: |       # project-specific review focus
       #   Pay extra attention to src/api/.
       # run-build: false   # skip build step
@@ -41,16 +69,44 @@ jobs:
       #   packages/*/node_modules
       #   website/node_modules
 
-  docker:
+  # Tag a version from conventional commits once main is green. run-release:
+  # false returns the tag in seconds so deploy doesn't wait on AI release
+  # notes; the release job below writes them in parallel.
+  version:
     needs: verify
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: KotaHusky/cicd-toolkit/.github/workflows/auto-version.yml@main
+    permissions:
+      contents: write
+    with:
+      run-release: false
+
+  # If this job fails, re-run it ("Re-run failed jobs"): with run-release:
+  # false, auto-version doesn't retry it on the next merge, and a later
+  # merge versions past the tag.
+  release:
+    needs: version
+    if: needs.version.outputs.tag != ''
+    uses: KotaHusky/cicd-toolkit/.github/workflows/release.yml@main
+    permissions:
+      contents: write
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  # Runs in parallel with release. If you set whats-new-path, use
+  # needs: [version, release] so the release (and its whats-new.json) exists.
+  docker:
+    needs: version
+    if: vars.DEPLOY_MODE == 'push' || needs.version.outputs.tag != ''
     uses: KotaHusky/cicd-toolkit/.github/workflows/docker-ghcr.yml@main
     permissions:
       contents: read
       packages: write
     with:
       platforms: 'linux/amd64'
-      # version: '1.2.3'  # add semver tags (v1.2.3, v1.2, v1)
+      version: ${{ needs.version.outputs.tag }}   # empty = no version tags
       # dockerfile: './Dockerfile'
       # context: '.'
       # push: true

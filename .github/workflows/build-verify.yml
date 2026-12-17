@@ -25,8 +25,8 @@ on:
         default: true
       node-modules-paths:
         description: >-
-          Newline-separated paths cached between the install job and the build/test/lint
-          jobs. npm nests a package (and its peers) under a workspace when its version
+          Newline-separated node_modules paths cached across runs (and shared
+          between jobs with fan-out). npm nests a package (and its peers) under a workspace when its version
           conflicts with the hoisted one, so workspace-level node_modules must be cached
           too. Extend this if your workspaces live outside these directories.
         required: false
@@ -68,6 +68,40 @@ on:
         required: false
         type: boolean
         default: false
+      run-typecheck:
+        description: >-
+          Run the typecheck task. Off by default because Turbo errors on a
+          task that turbo.json doesn't define; add a typecheck task there first.
+        required: false
+        type: boolean
+        default: false
+      affected:
+        description: >-
+          On pull requests, run tasks only for workspaces changed against the
+          base branch (turbo --affected), plus their dependents. Falls back to
+          running everything, with a notice, on Turbo older than 2.1.
+          Pushes always run everything, which keeps the Turbo cache warm.
+        required: false
+        type: boolean
+        default: true
+      fan-out:
+        description: >-
+          Run each task as its own parallel job instead of one job running
+          every task. One job is faster for most repos (each extra job pays
+          checkout, Node setup and node_modules restore again); fan-out helps
+          only when individual tasks take several minutes.
+        required: false
+        type: boolean
+        default: false
+      claude-review-on-every-push:
+        description: >-
+          Re-run the Claude review on every push to an open PR. Off by
+          default: the review runs once (on open, reopen, ready-for-review, or
+          the first push with no review yet) and never on drafts, so agents
+          pushing many small commits don't queue a fresh review each time.
+        required: false
+        type: boolean
+        default: false
     secrets:
       node-auth-token:
         description: 'Token for installing private GitHub Packages (npm) deps. Optional.'
@@ -79,128 +113,161 @@ on:
         description: 'Claude Pro/Max OAuth token for the Claude review. Optional — review is skipped without credentials.'
         required: false
 
-concurrency:
-  group: verify-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+# Concurrency is per job, not per workflow: a new push cancels superseded
+# verify runs, but a Claude review that has started always finishes (a
+# cancelled one would leave a half-written sticky comment and no review).
 
 jobs:
-  install:
-    name: Install dependencies
+  verify:
+    # One job runs every enabled task in a single `turbo run`, letting Turbo
+    # parallelize and skip cached work. fan-out: true splits tasks into
+    # parallel matrix jobs; disabled tasks exit after a few seconds.
+    name: ${{ matrix.task == 'all' && 'Verify' || matrix.task }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
+    concurrency:
+      group: verify-${{ github.workflow }}-${{ github.ref }}-${{ matrix.task }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJSON(inputs.fan-out && '["build","test","lint","typecheck"]' || '["all"]') }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
+      - name: Plan tasks
+        id: plan
+        env:
+          TASK: ${{ matrix.task }}
+          RUN_BUILD: ${{ inputs.run-build }}
+          RUN_TESTS: ${{ inputs.run-tests }}
+          RUN_LINT: ${{ inputs.run-lint }}
+          RUN_TYPECHECK: ${{ inputs.run-typecheck }}
+          AFFECTED: ${{ inputs.affected && github.event_name == 'pull_request' }}
+        run: |
+          set -euo pipefail
+          ENABLED=()
+          [ "$RUN_BUILD" = "true" ] && ENABLED+=(build)
+          [ "$RUN_TESTS" = "true" ] && ENABLED+=(test)
+          [ "$RUN_LINT" = "true" ] && ENABLED+=(lint)
+          [ "$RUN_TYPECHECK" = "true" ] && ENABLED+=(typecheck)
+          TASKS=""
+          if [ "$TASK" = "all" ]; then
+            TASKS="${ENABLED[*]:-}"
+          else
+            for T in "${ENABLED[@]:-}"; do
+              if [ "$T" = "$TASK" ]; then TASKS="$T"; fi
+            done
+          fi
+          if [ -z "$TASKS" ]; then
+            echo "No enabled tasks for this job; skipping."
+          fi
+          echo "tasks=${TASKS}" >> "$GITHUB_OUTPUT"
+          if [ "$AFFECTED" = "true" ]; then
+            echo "turbo-args=--affected" >> "$GITHUB_OUTPUT"
+          else
+            echo "turbo-args=" >> "$GITHUB_OUTPUT"
+          fi
 
+      - name: Checkout code
+        if: steps.plan.outputs.tasks != ''
+        uses: actions/checkout@v7
+        with:
+          # --affected diffs against the PR's base branch (Turbo reads
+          # GITHUB_BASE_REF), which needs history; a shallow clone makes
+          # Turbo treat every workspace as changed.
+          fetch-depth: ${{ steps.plan.outputs.turbo-args != '' && '0' || '1' }}
+
+      - name: Enable corepack (pnpm)
+        if: steps.plan.outputs.tasks != '' && inputs.package-manager == 'pnpm'
+        # Node 25+ no longer bundles corepack; install it if the runner's
+        # preinstalled Node lacks it.
+        run: |
+          command -v corepack > /dev/null || npm i -g corepack
+          corepack enable
+
+      # No setup-node package-manager cache: the node_modules cache below
+      # covers installs, and a second restore/save every run costs more
+      # than it saves on the rare lockfile change.
       - name: Set up Node.js
+        if: steps.plan.outputs.tasks != ''
         uses: actions/setup-node@v7
         with:
           node-version: ${{ inputs.node-version }}
-          cache: ${{ inputs.package-manager }}
 
       - name: Restore node_modules
+        if: steps.plan.outputs.tasks != ''
         id: cache
         uses: actions/cache/restore@v6
         with:
           path: ${{ inputs.node-modules-paths }}
-          key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
+          key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ inputs.package-manager }}-${{ hashFiles('package-lock.json', 'pnpm-lock.yaml') }}
 
       - name: Install dependencies
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: npm ci
+        if: steps.plan.outputs.tasks != '' && steps.cache.outputs.cache-hit != 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.node-auth-token }}
+          PACKAGE_MANAGER: ${{ inputs.package-manager }}
+        run: |
+          set -euo pipefail
+          if [ "$PACKAGE_MANAGER" = "pnpm" ]; then
+            pnpm install --frozen-lockfile
+          else
+            npm ci
+          fi
 
       - name: Save node_modules cache
-        if: steps.cache.outputs.cache-hit != 'true'
+        # With fan-out, parallel jobs may race to save the same key; the
+        # losers only log a warning.
+        if: steps.plan.outputs.tasks != '' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ inputs.node-modules-paths }}
-          key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
-
-  build:
-    name: Build
-    needs: install
-    if: ${{ inputs.run-build }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: ${{ inputs.node-version }}
-
-      - name: Restore node_modules
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ inputs.node-modules-paths }}
-          fail-on-cache-miss: true
-          key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
+          key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ inputs.package-manager }}-${{ hashFiles('package-lock.json', 'pnpm-lock.yaml') }}
 
       - name: Turbo remote cache
+        if: steps.plan.outputs.tasks != ''
         uses: rharkor/caching-for-turbo@75f8ebf4a43d2c60b23bc2a27082cfea94ffdad9 # v2.5.0
 
-      - name: Build
-        run: npx turbo run build
+      - name: Run tasks
+        if: steps.plan.outputs.tasks != ''
+        env:
+          TASKS: ${{ steps.plan.outputs.tasks }}
+          TURBO_ARGS: ${{ steps.plan.outputs.turbo-args }}
+        run: |
+          set -euo pipefail
+          # --affected needs Turbo 2.1+. On older Turbo, run everything with a
+          # notice instead of failing on an unknown flag.
+          if [ -n "$TURBO_ARGS" ]; then
+            VER=$(npx turbo --version 2>/dev/null | tail -n 1 || true)
+            if [ -z "$VER" ] || ! printf '%s\n%s\n' 2.1.0 "$VER" | sort -V -C; then
+              echo "::notice title=Turbo --affected::Turbo ${VER:-unknown} is older than 2.1, so all workspaces run. Upgrade Turbo to run only affected workspaces on PRs."
+              TURBO_ARGS=""
+            fi
+          fi
+          # Word-splitting is intended: TASKS is a space-separated list.
+          # shellcheck disable=SC2086
+          npx turbo run $TASKS $TURBO_ARGS
 
-  test:
-    name: Test
-    needs: install
-    if: ${{ inputs.run-tests }}
+  ci-ok:
+    # Single, always-reported gate. Make "<caller job id> / CI OK" (e.g.
+    # "verify / CI OK") the only required branch check: it reports on every run (skipped tasks and affected-only runs
+    # included), so required checks never sit on "Expected", and its name
+    # survives changes to which tasks run or how they are split into jobs.
+    name: CI OK
+    needs: verify
+    if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: ${{ inputs.node-version }}
-
-      - name: Restore node_modules
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ inputs.node-modules-paths }}
-          fail-on-cache-miss: true
-          key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
-
-      - name: Turbo remote cache
-        uses: rharkor/caching-for-turbo@75f8ebf4a43d2c60b23bc2a27082cfea94ffdad9 # v2.5.0
-
-      - name: Test
-        run: npx turbo run test
-
-  lint:
-    name: Lint
-    needs: install
-    if: ${{ inputs.run-lint }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: ${{ inputs.node-version }}
-
-      - name: Restore node_modules
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ inputs.node-modules-paths }}
-          fail-on-cache-miss: true
-          key: node-modules-${{ runner.os }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
-
-      - name: Turbo remote cache
-        uses: rharkor/caching-for-turbo@75f8ebf4a43d2c60b23bc2a27082cfea94ffdad9 # v2.5.0
-
-      - name: Lint
-        run: npx turbo run lint
+      - name: Check verify result
+        env:
+          RESULT: ${{ needs.verify.result }}
+        run: |
+          if [ "$RESULT" = "success" ] || [ "$RESULT" = "skipped" ]; then
+            echo "Verify: ${RESULT}"
+          else
+            echo "::error title=CI OK::Verify finished with '${RESULT}'."
+            exit 1
+          fi
 
   claude-review:
     # Advisory AI review — designed to never break a consumer build:
@@ -209,12 +276,20 @@ jobs:
     # notice, and continue-on-error on the review itself. If the caller's
     # token lacks pull-requests: write, the review degrades to a skip.
     name: Claude Review
+    # Skips drafts. Unless claude-review-on-every-push, a 'synchronize' push
+    # is reviewed only until a review succeeds (claude-reviewed label): callers on
+    # the default pull_request types never get 'ready_for_review', so a PR
+    # opened as a draft is reviewed on its first push after leaving draft.
     if: >-
       ${{ inputs.claude-review &&
           github.event_name == 'pull_request' &&
-          github.event.pull_request.user.type != 'Bot' }}
+          github.event.pull_request.user.type != 'Bot' &&
+          !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    concurrency:
+      group: claude-review-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: false
     steps:
       - name: Check for Anthropic credentials
         id: gate
@@ -229,12 +304,39 @@ jobs:
             echo "::notice title=Claude review skipped::No ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN secret reached build-verify. Pass one via 'secrets:' (or 'secrets: inherit') to enable AI review, or set 'claude-review: false' to silence this notice. Note: PRs from forks never receive secrets, so this is expected there."
           fi
 
+      - name: Skip if already reviewed
+        id: once
+        if: >-
+          steps.gate.outputs.has-credentials == 'true' &&
+          github.event.action == 'synchronize' &&
+          !inputs.claude-review-on-every-push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # The claude-reviewed label is added only after a review step that
+          # succeeded, so a failed or interrupted review never counts. Remove
+          # the label to get a fresh review on the next push. Labels are read
+          # live, not from the event payload: a push queued behind a running
+          # review must see the label that review adds when it finishes. A
+          # failed read means another review, the safe direction.
+          REVIEWED=$(gh api "repos/${REPO}/issues/${PR}/labels" \
+            --jq 'any(.[]; .name == "claude-reviewed")' 2>/dev/null || echo false)
+          if [ "$REVIEWED" = "true" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "PR has the claude-reviewed label; skipping on push. Remove the label (or set claude-review-on-every-push: true) to re-review."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout code
-        if: steps.gate.outputs.has-credentials == 'true'
+        if: steps.gate.outputs.has-credentials == 'true' && steps.once.outputs.skip != 'true'
         uses: actions/checkout@v7
 
       - name: Run Claude Code review (advisory)
-        if: steps.gate.outputs.has-credentials == 'true'
+        id: review
+        if: steps.gate.outputs.has-credentials == 'true' && steps.once.outputs.skip != 'true'
         continue-on-error: true
         uses: anthropics/claude-code-action@v1
         with:
@@ -260,6 +362,17 @@ jobs:
           claude_args: |
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
             --max-turns 25
+
+      - name: Mark PR as reviewed
+        # Best effort: without pull-requests: write this fails quietly and
+        # later pushes are reviewed again, which is the safe direction.
+        if: steps.review.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh api "repos/${REPO}/issues/${PR}/labels" -f 'labels[]=claude-reviewed' > /dev/null
 
   review-threads:
     # See claude-review.yml's twin job: dispositions review findings before

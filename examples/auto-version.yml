@@ -7,6 +7,10 @@
 # the end-user whats-new.json assets. Pair with examples/ci.yml's
 # commitlint so commit messages are trustworthy.
 #
+# examples/ci.yml and examples/cdk-deploy.yml call auto-version.yml
+# themselves so deploys can gate on the new tag. If you use one of those,
+# skip this file: run auto-version from one workflow only.
+#
 # Alternative: keep examples/release.yml (manual tag push) if you want a
 # human to decide when releases happen. Both can coexist — a manual tag
 # releases via that path and becomes the baseline for the next auto bump.

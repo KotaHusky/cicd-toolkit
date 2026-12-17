@@ -32,7 +32,7 @@ on:
         type: string
         default: 'linux/amd64'
       version:
-        description: 'Semantic version to tag (e.g. 1.2.3). When set, adds vX.Y.Z, vX.Y, vX tags.'
+        description: 'Semantic version to tag (1.2.3 or v1.2.3). When set, adds vX.Y.Z, vX.Y, vX tags.'
         required: false
         type: string
         default: ''
@@ -108,8 +108,12 @@ jobs:
       - name: Compute semver tags
         id: semver
         if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
-          IFS='.' read -r MAJOR MINOR PATCH <<< "${{ inputs.version }}"
+          # Accept "1.2.3" or "v1.2.3" so auto-version's tag output can be
+          # passed straight through.
+          IFS='.' read -r MAJOR MINOR PATCH <<< "${VERSION#v}"
           echo "major=${MAJOR}" >> "$GITHUB_OUTPUT"
           echo "minor=${MAJOR}.${MINOR}" >> "$GITHUB_OUTPUT"
           echo "full=${MAJOR}.${MINOR}.${PATCH}" >> "$GITHUB_OUTPUT"
@@ -139,11 +143,11 @@ jobs:
           # never fall back to latest, which would give an older ref a newer
           # release's notes (the rollback case). Latest is used only for
           # unversioned builds.
-          if [ -n "${{ inputs.version }}" ]; then
-            if gh release download "v${{ inputs.version }}" --repo "${{ github.repository }}" --pattern 'whats-new.json' --output "${TARGET}" --clobber; then
-              echo "Injected what's-new summary for v${{ inputs.version }} at ${TARGET}"
+          if [ -n "${{ steps.semver.outputs.full }}" ]; then
+            if gh release download "v${{ steps.semver.outputs.full }}" --repo "${{ github.repository }}" --pattern 'whats-new.json' --output "${TARGET}" --clobber; then
+              echo "Injected what's-new summary for v${{ steps.semver.outputs.full }} at ${TARGET}"
             else
-              echo "::notice title=whats-new::No whats-new.json for v${{ inputs.version }} (release missing, or cut before this feature) — skipping injection rather than baking a mismatched summary."
+              echo "::notice title=whats-new::No whats-new.json for v${{ steps.semver.outputs.full }} (release missing, or cut before this feature) — skipping injection rather than baking a mismatched summary."
             fi
           elif gh release download --repo "${{ github.repository }}" --pattern 'whats-new.json' --output "${TARGET}" --clobber; then
             echo "Injected what's-new summary (latest release) at ${TARGET}"
