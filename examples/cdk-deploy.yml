@@ -44,6 +44,9 @@ jobs:
     with:
       run-release: false
 
+  # If this job fails, re-run it ("Re-run failed jobs"): with run-release:
+  # false, auto-version doesn't retry it on the next merge, and a later
+  # merge versions past the tag.
   release:
     needs: version
     if: needs.version.outputs.tag != ''

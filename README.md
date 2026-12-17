@@ -470,7 +470,7 @@ Bump rules (matching semantic-release defaults): `feat!:`/`BREAKING CHANGE` → 
 | `initial-version` | string | `0.1.0` | First release when no semver tag exists yet (fires only once a releasable commit is present — a `chore:`-only history releases nothing) |
 | `dry-run` | boolean | `false` | Report the computed bump without tagging or releasing |
 | `floating-tags` | boolean | `false` | Advance floating `vN` / `vN.M` tags after the release (for repos consumed at a floating ref; leave off for apps) |
-| `run-release` | boolean | `true` | Run `release.yml` before returning. `false` only tags, so the `tag` output arrives in seconds for a deploy to gate on; the caller then calls `release.yml` itself in parallel (keep `true` if the deploy bakes in `whats-new.json`). The orphaned-tag self-heal is off in this mode, since a fresh tag has no Release until the caller's release job finishes. See [deploy triggers](#environments-promotion--rollback) |
+| `run-release` | boolean | `true` | Run `release.yml` before returning. `false` only tags, so the `tag` output arrives in seconds for a deploy to gate on; the caller then calls `release.yml` itself in parallel (keep `true` if the deploy bakes in `whats-new.json`). The orphaned-tag self-heal is off in this mode, since a fresh tag has no Release until the caller's release job finishes. If that job fails, re-run it from the Actions run ("Re-run failed jobs"); nothing retries it automatically. Floating tags, if enabled, advance before the Release exists. See [deploy triggers](#environments-promotion--rollback) |
 | `model` / `draft` / `app-context` / `whats-new` / `auto-publish` | — | — | Forwarded to `release.yml` (see above) |
 
 | Output | Description |
